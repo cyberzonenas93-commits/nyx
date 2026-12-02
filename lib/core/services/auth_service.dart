@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -291,6 +292,33 @@ class AuthService extends ChangeNotifier {
     final salt = await _secureStorage.read(key: 'pattern_salt');
     final hash = await _secureStorage.read(key: 'pattern_hash');
     return salt != null && hash != null;
+  }
+
+  /// Recovery only: candidate keys from stored credentials, by keychain
+  /// entry name. Kept in memory for the read-only probe; never shown or
+  /// written anywhere.
+  Future<Map<String, Uint8List>> recoveryCandidateKeys() async {
+    final keys = <String, Uint8List>{};
+    Map<String, String> all;
+    try {
+      all = await _secureStorage.readAll();
+    } catch (_) {
+      return keys;
+    }
+    for (final entry in all.entries) {
+      if (!entry.key.contains('hash')) continue;
+      try {
+        final decoded = utf8.decode(base64Decode(entry.value));
+        final parts = decoded.split(':');
+        if (parts.length != 3 || parts[0] != '100000') continue;
+        final hash = base64Decode(parts[2]);
+        if (hash.length < 32) continue;
+        keys[entry.key] = Uint8List.fromList(hash.sublist(0, 32));
+      } catch (_) {
+        // Unknown format (old builds): skip.
+      }
+    }
+    return keys;
   }
 
   /// Recovery report: which keychain entries exist (names only, never
