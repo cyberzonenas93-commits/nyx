@@ -1,3 +1,4 @@
+import '../recovered_import.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -5141,6 +5142,15 @@ class _VaultHomePageState extends State<VaultHomePage> {
                 onTap: () {
                   Navigator.pop(context);
                   _importFiles();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.restore, color: AppTheme.accent),
+                title: const Text('Import recovered files'),
+                subtitle: const Text('Everything in Files > Nyx, one tap'),
+                onTap: () {
+                  Navigator.pop(context);
+                  importRecoveredFiles(this.context);
                 },
               ),
               ListTile(

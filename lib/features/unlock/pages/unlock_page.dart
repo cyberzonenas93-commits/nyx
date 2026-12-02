@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../app/theme.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/tamper_detection_service.dart';
@@ -79,9 +80,15 @@ class _UnlockPageState extends State<UnlockPage> {
   Future<void> _checkUnlockMethod() async {
     final authService = Provider.of<AuthService>(context, listen: false);
     final method = await authService.getUnlockMethod();
+    bool? preferPattern;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      preferPattern = prefs.getBool('unlock_prefer_pattern');
+    } catch (_) {}
     if (mounted) {
       setState(() {
         _unlockMethod = method ?? 'pin';
+        _usePatternOverride ??= preferPattern;
       });
     }
   }
@@ -461,6 +468,8 @@ class _UnlockPageState extends State<UnlockPage> {
                     _pinNotifier.value = _pin;
                     _errorMessageNotifier.value = null;
                     setState(() => _usePatternOverride = toPattern);
+                    SharedPreferences.getInstance().then(
+                        (p) => p.setBool('unlock_prefer_pattern', toPattern));
                   },
             child: Text(
               toPattern ? 'Use pattern instead' : 'Use PIN instead',

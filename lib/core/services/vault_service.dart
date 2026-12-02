@@ -371,6 +371,10 @@ class VaultService extends ChangeNotifier {
   /// refused so a partial/empty in-memory list can never overwrite a vault
   /// index that may still be intact on disk.
   bool _indexLoadFailed = false;
+
+  /// True when this vault's index could not be read (wrong key or damage);
+  /// nothing can be saved into it until a load succeeds.
+  bool get indexLoadFailed => _indexLoadFailed;
   Uint8List? _currentMasterKey;
   String? _currentVaultId; // null = primary vault
   bool?
