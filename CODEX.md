@@ -28,6 +28,8 @@
   - `native_crypto_stream_test` is the format-drift gate: native and Dart must stay interchangeable both ways, and tampering must fail.
 - Run Flutter on the Mac, not the PC. The PC's Flutter 3.38 downgrades `pubspec.lock` (characters, matcher, material_color_utilities); never commit that.
 
+- 2026-12-02 (build 22): ~/nyx-release was gone and rebuilt from `git archive`. The mini has Flutter 3.41.9 and the distribution cert, but archiving over plain SSH fails with errSecInternalComponent (locked keychain); run the archive and upload in a Terminal on the mini's GUI session (`open -a Terminal <script>.command`). macbook2 has no Flutter, and its Xcode licence is not accepted (needs `sudo xcodebuild -license accept`).
+
 ## Release (Mac mini, `angelonartey@192.168.0.145`; DHCP, was .131 on 2026-11-09, so scan port 22 if it times out)
 - Tree: `git -c core.autocrlf=false archive HEAD | ssh mac 'tar -x -C ~/nyx-release'`, then `flutter pub get` and `pod install`.
 - Archive: `~/nyx-release/archive.command`, opened in Terminal (keychain). It runs xcodebuild with `-allowProvisioningUpdates` and ASC key `R7BYLGVT9L`, then writes every bundle's version to `~/nyx-release/archive-bundles.txt`. It does not upload. Upload: `export.command` (ExportOptions `destination upload`).
