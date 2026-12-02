@@ -8,6 +8,7 @@ import '../../../core/services/multi_vault_service.dart';
 import '../../../core/models/app_state.dart';
 import '../../vault/pages/vault_home_page.dart';
 import '../widgets/pattern_lock_widget.dart';
+import '../recovery_report.dart';
 
 // Intent classes for keyboard shortcuts
 class _NumericIntent extends Intent {
@@ -35,6 +36,8 @@ class _UnlockPageState extends State<UnlockPage> {
   bool _isLoading = false;
   String? _unlockMethod;
   bool _patternWrongAttempt = false;
+  // User's own choice of PIN pad or pattern grid; null = stored method.
+  bool? _usePatternOverride;
 
   @override
   void initState() {
@@ -167,11 +170,19 @@ class _UnlockPageState extends State<UnlockPage> {
         }
         return;
       }
-      final result = await authService.verifyPIN(_pin);
+      var result = await authService.verifyPIN(_pin);
       if (!mounted) return;
       if (result == AuthResult.notInitialized) {
-        await _setupVault(_pin);
-        return;
+        // Never create a new vault over an existing one. Setting up a PIN
+        // here deletes the pattern key, which locks the old files forever.
+        final hasPattern = await authService.hasPrimaryPattern();
+        final hasVaultData = await vaultDataExistsOnDisk();
+        if (!mounted) return;
+        if (!hasPattern && !hasVaultData) {
+          await _setupVault(_pin);
+          return;
+        }
+        result = AuthResult.failed;
       }
       if (result == AuthResult.unlocked) {
         await tamperDetection.resetFailedAttempts();
@@ -247,8 +258,11 @@ class _UnlockPageState extends State<UnlockPage> {
         if (mounted) _navigateToVault(authService.currentVaultId);
         return;
       }
-      // Primary didn't match – try each secondary vault's pattern
-      if (result == AuthResult.failed) {
+      // Primary didn't match (or has no pattern) – try each secondary vault's
+      // pattern. notInitialized used to skip this, so a pattern vault behind
+      // a PIN primary could never be opened.
+      if (result == AuthResult.failed ||
+          result == AuthResult.notInitialized) {
         final multiVaultService =
             Provider.of<MultiVaultService>(context, listen: false);
         final secondaryVaults =
@@ -344,7 +358,8 @@ class _UnlockPageState extends State<UnlockPage> {
                   final scale = isCompact ? 0.85 : 1.0;
                   final padding = isCompact ? 12.0 : 32.0;
                   final spacing = isCompact ? 24.0 : 48.0;
-                  final usePattern = _unlockMethod == 'pattern';
+                  final usePattern =
+                      _usePatternOverride ?? (_unlockMethod == 'pattern');
                   return Padding(
                     padding: EdgeInsets.all(padding),
                     child: Center(
@@ -425,7 +440,43 @@ class _UnlockPageState extends State<UnlockPage> {
             padding: EdgeInsets.only(top: 16),
             child: CircularProgressIndicator(color: AppTheme.accent),
           ),
+        _buildMethodSwitch(toPattern: false),
       ],
+    );
+  }
+
+  /// Lets the user pick the PIN pad or the pattern grid themselves, so a
+  /// lost or wrong stored method can never hide the way into a vault.
+  Widget _buildMethodSwitch({required bool toPattern}) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton(
+            onPressed: _isLoading
+                ? null
+                : () {
+                    _pin = '';
+                    _pinNotifier.value = _pin;
+                    _errorMessageNotifier.value = null;
+                    setState(() => _usePatternOverride = toPattern);
+                  },
+            child: Text(
+              toPattern ? 'Use pattern instead' : 'Use PIN instead',
+              style: const TextStyle(color: AppTheme.accent, fontSize: 15),
+            ),
+          ),
+          TextButton(
+            onPressed: _isLoading ? null : () => showRecoveryReport(context),
+            child: Text(
+              'Trouble opening?',
+              style: TextStyle(
+                  color: AppTheme.text.withOpacity(0.6), fontSize: 13),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -505,6 +556,7 @@ class _UnlockPageState extends State<UnlockPage> {
               color: AppTheme.accent,
             ),
           ),
+        _buildMethodSwitch(toPattern: true),
       ],
     );
   }

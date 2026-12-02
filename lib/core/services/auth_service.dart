@@ -284,6 +284,47 @@ class AuthService extends ChangeNotifier {
     return await _secureStorage.read(key: 'unlock_method');
   }
 
+  /// True when a primary pattern is stored. The unlock screen must never set
+  /// up a new PIN over it: setupPIN deletes pattern_salt, and without that
+  /// salt the files encrypted under the pattern can never be opened again.
+  Future<bool> hasPrimaryPattern() async {
+    final salt = await _secureStorage.read(key: 'pattern_salt');
+    final hash = await _secureStorage.read(key: 'pattern_hash');
+    return salt != null && hash != null;
+  }
+
+  /// Recovery report: which keychain entries exist (names only, never
+  /// values) and whether each read works. Safe to show and copy.
+  Future<Map<String, Object?>> recoveryKeychainReport() async {
+    final report = <String, Object?>{};
+    try {
+      final all = await _secureStorage.readAll();
+      final names = all.keys.toList()..sort();
+      report['keychainNames'] = names;
+      report['unlockMethod'] = all['unlock_method'];
+      report['onboardingComplete'] = all['onboarding_complete'];
+      report['failedAttempts'] = all['failed_unlock_attempts'];
+      report['strictMode'] = all['tamper_strict_mode'];
+    } catch (e) {
+      report['keychainReadAllError'] = e.toString();
+    }
+    for (final key in const [
+      'pin_salt',
+      'pin_hash',
+      'pattern_salt',
+      'pattern_hash',
+      'vaults_metadata',
+    ]) {
+      try {
+        final v = await _secureStorage.read(key: key);
+        report[key] = v == null ? 'missing' : 'present';
+      } catch (e) {
+        report[key] = 'readError: $e';
+      }
+    }
+    return report;
+  }
+
   /// Unlock vault (internal)
   Future<void> _unlockVault({required String? vaultId}) async {
     _currentVaultId = vaultId;
