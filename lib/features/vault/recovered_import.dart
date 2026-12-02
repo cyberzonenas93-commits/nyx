@@ -67,7 +67,7 @@ Future<void> importRecoveredFiles(BuildContext context) async {
   if (vault.indexLoadFailed) {
     messenger?.showSnackBar(const SnackBar(
       content: Text(
-          'This vault cannot be saved to. Open your pattern vault and try again.'),
+          'This vault cannot be saved to (its old key is gone). Close Nyx fully, reopen it, draw your pattern and try again.'),
       backgroundColor: AppTheme.warning,
     ));
     return;

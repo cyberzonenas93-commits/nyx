@@ -2063,6 +2063,10 @@ class VaultService extends ChangeNotifier {
 
   /// Load vault index from disk
   Future<void> _loadIndex() async {
+    // Each load decides afresh. The flag used to survive a vault switch: after
+    // opening a vault whose index could not be read, a vault with no index
+    // yet (a new one) stayed blocked from saving until the app was restarted.
+    _indexLoadFailed = false;
     if (_indexFile == null || !await _indexFile!.exists()) {
       _items.clear();
       return;

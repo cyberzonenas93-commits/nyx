@@ -13,7 +13,7 @@ import '../../core/services/encryption_service.dart';
 import '../../core/services/multi_vault_service.dart';
 import '../../core/services/vault_cipher.dart';
 
-const String kRecoveryBuild = 'recovery-1.0.14';
+const String kRecoveryBuild = 'recovery-1.0.15';
 
 /// True when any vault on this device has an item index on disk.
 /// Used to refuse creating a fresh vault over existing data.
