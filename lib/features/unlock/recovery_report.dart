@@ -2,12 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../app/theme.dart';
 import '../../core/services/auth_service.dart';
@@ -15,7 +13,7 @@ import '../../core/services/encryption_service.dart';
 import '../../core/services/multi_vault_service.dart';
 import '../../core/services/vault_cipher.dart';
 
-const String kRecoveryBuild = 'recovery-1.0.12';
+const String kRecoveryBuild = 'recovery-1.0.13';
 
 /// True when any vault on this device has an item index on disk.
 /// Used to refuse creating a fresh vault over existing data.
@@ -267,52 +265,148 @@ Future<String> buildRecoveryReport(BuildContext context) async {
   return const JsonEncoder.withIndent('  ').convert(out);
 }
 
-/// Copies every unencrypted picture Nyx holds (thumbnails and posters of
-/// all vaults, plus any decrypted copies left in tmp) into one zip and
-/// opens the share sheet so it can be saved to Files. Copy-only.
-Future<void> _exportPreviews(BuildContext context) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  try {
-    final tmp = await getTemporaryDirectory();
-    final outDir = Directory('${tmp.path}/nyx_recovery_export');
-    if (await outDir.exists()) await outDir.delete(recursive: true);
-    await outDir.create(recursive: true);
-    final zipPath = '${outDir.path}/nyx-previews.zip';
-    final encoder = ZipFileEncoder();
-    encoder.create(zipPath, level: ZipFileEncoder.store);
-    var added = 0;
-    for (final d in await _vaultDirs()) {
-      final thumbs = Directory('${d.path}/thumbnails');
-      if (!await thumbs.exists()) continue;
-      await for (final f in thumbs.list(recursive: true, followLinks: false)) {
-        if (f is! File) continue;
-        if (await VaultCipher.looksEncrypted(f)) continue;
-        await encoder.addFile(
-            f, '${_base(d.path)}/thumbnails/${f.path.substring(thumbs.path.length + 1)}');
-        added++;
-      }
-    }
-    // Decrypted copies a killed session left behind are full originals.
-    await for (final f in tmp.list(recursive: true, followLinks: false)) {
-      if (f is! File || f.path.startsWith(outDir.path)) continue;
-      if (await VaultCipher.looksEncrypted(f)) continue;
-      await encoder.addFile(f, 'tmp/${f.path.substring(tmp.path.length + 1)}');
-      added++;
-    }
-    await encoder.close();
-    if (added == 0) {
-      messenger?.showSnackBar(
-          const SnackBar(content: Text('No unencrypted previews found')));
-      return;
-    }
-    await Share.shareXFiles([XFile(zipPath)],
-        subject: 'Nyx previews ($added files)');
-  } catch (e) {
-    messenger?.showSnackBar(SnackBar(content: Text('Export failed: $e')));
-  }
+const Set<String> _mediaExts = {
+  'jpg', 'jpeg', 'png', 'heic', 'heif', 'gif', 'webp', 'tif', 'tiff',
+  'mov', 'mp4', 'm4v', 'avi', 'mkv', '3gp', 'pdf',
+};
+
+String _extOf(String path) {
+  final name = _base(path);
+  final dot = name.lastIndexOf('.');
+  return dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
 }
 
-/// Shows the report with Copy and Save previews buttons.
+Future<String> _uniquePath(Directory dir, String name) async {
+  var candidate = '${dir.path}/$name';
+  var n = 1;
+  final dot = name.lastIndexOf('.');
+  final stem = dot > 0 ? name.substring(0, dot) : name;
+  final ext = dot > 0 ? name.substring(dot) : '';
+  while (await File(candidate).exists()) {
+    n++;
+    candidate = '${dir.path}/$stem ($n)$ext';
+  }
+  return candidate;
+}
+
+/// Puts every readable (unencrypted) photo and video the app holds into
+/// Documents/Recovered, where the Files app can see it:
+/// - files in tmp (decrypted copies and picker copies) are MOVED: same
+///   volume, so it takes no extra space, and iOS can no longer purge them;
+/// - unencrypted vault files and vault thumbnails are COPIED (the vault
+///   folder itself is left as it is).
+/// Documents/picked_images and Documents/Inbox are already in Documents.
+Future<String> recoverReadableFiles() async {
+  final docs = await getApplicationDocumentsDirectory();
+  final tmp = await getTemporaryDirectory();
+  final rec = Directory('${docs.path}/Recovered');
+  final fromTmp = Directory('${rec.path}/from-temporary');
+  final fromVault = Directory('${rec.path}/from-vault');
+  final thumbs = Directory('${rec.path}/previews');
+  for (final d in [fromTmp, fromVault, thumbs]) {
+    await d.create(recursive: true);
+  }
+  // The 1.0.12 preview zip lives in tmp and would only duplicate space.
+  final oldZip = Directory('${tmp.path}/nyx_recovery_export');
+  if (await oldZip.exists()) {
+    try {
+      await oldZip.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  var moved = 0, movedBytes = 0, copied = 0, copiedBytes = 0, failed = 0;
+  final tmpFiles = <File>[];
+  await for (final e in tmp.list(recursive: true, followLinks: false)) {
+    if (e is File && _mediaExts.contains(_extOf(e.path))) tmpFiles.add(e);
+  }
+  for (final f in tmpFiles) {
+    try {
+      if (await VaultCipher.looksEncrypted(f)) continue;
+      final len = await f.length();
+      final dest = await _uniquePath(fromTmp, _base(f.path));
+      try {
+        await f.rename(dest);
+        moved++;
+        movedBytes += len;
+      } catch (_) {
+        await f.copy(dest);
+        copied++;
+        copiedBytes += len;
+      }
+    } catch (_) {
+      failed++;
+    }
+  }
+
+  for (final d in await _vaultDirs()) {
+    final vaultName = _base(d.path);
+    await for (final e in d.list(recursive: true, followLinks: false)) {
+      if (e is! File) continue;
+      final rel = e.path.substring(d.path.length);
+      if (rel.contains('/index/')) continue;
+      try {
+        if (await VaultCipher.looksEncrypted(e)) continue;
+        final isThumb = rel.contains('/thumbnails/');
+        if (!isThumb && !_mediaExts.contains(_extOf(e.path))) continue;
+        final target = Directory(
+            '${(isThumb ? thumbs : fromVault).path}/$vaultName');
+        await target.create(recursive: true);
+        final dest = await _uniquePath(target, _base(e.path));
+        await e.copy(dest);
+        copied++;
+        copiedBytes += await e.length();
+      } catch (_) {
+        failed++;
+      }
+    }
+  }
+  return 'Moved $moved files (${_gb(movedBytes)}) and copied $copied files '
+      '(${_gb(copiedBytes)}) into Nyx > Recovered.'
+      '${failed > 0 ? ' $failed could not be saved.' : ''}\n\n'
+      'Open the Files app > On My iPhone > Nyx. Your photos and videos are '
+      'in Recovered and in picked_images.';
+}
+
+Future<void> _runRecover(BuildContext context) async {
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const Center(
+      child: CircularProgressIndicator(color: AppTheme.accent),
+    ),
+  );
+  String result;
+  try {
+    result = await recoverReadableFiles();
+  } catch (e) {
+    result = 'Recovery stopped: $e';
+  }
+  if (!context.mounted) return;
+  Navigator.of(context).pop();
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppTheme.surface,
+      title: const Text('Files saved', style: TextStyle(color: AppTheme.text)),
+      content: SelectableText(result,
+          style: const TextStyle(color: AppTheme.text, fontSize: 14)),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: result));
+          },
+          child: const Text('Copy'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Shows the report with Copy and Recover files buttons.
 Future<void> showRecoveryReport(BuildContext context) async {
   showDialog<void>(
     context: context,
@@ -344,8 +438,8 @@ Future<void> showRecoveryReport(BuildContext context) async {
       ),
       actions: [
         TextButton(
-          onPressed: () => _exportPreviews(ctx),
-          child: const Text('Save previews'),
+          onPressed: () => _runRecover(ctx),
+          child: const Text('Recover files'),
         ),
         TextButton(
           onPressed: () {
